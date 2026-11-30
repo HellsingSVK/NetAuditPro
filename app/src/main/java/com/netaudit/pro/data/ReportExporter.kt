@@ -32,7 +32,7 @@ object ReportExporter {
             append("th,td{border:1px solid #334155;padding:8px;text-align:left;} th{background:#1e293b;}")
             append(".warn{color:#f87171;font-weight:bold;} .ok{color:#4ade80;}")
             append("</style></head><body>")
-            append("<h1>NetAudit Pro – Technický Audit Siete</h1><p>Vygenerované: $dateStr</p>")
+            append("<h1>NetAudit Pro v2 – Technický Audit Siete</h1><p>Vygenerované: $dateStr</p>")
 
             append("<h2>1. Pripojená Wi-Fi a Internet</h2><ul>")
             append("<li><b>SSID / BSSID:</b> ${connected.ssid} (${connected.bssid})</li>")
@@ -51,9 +51,9 @@ object ReportExporter {
             }
             append("</table>")
 
-            append("<h2>3. Zariadenia v lokálnej sieti LAN (${lanDevices.size})</h2><table><tr><th>IP Adresa</th><th>Názov</th><th>MAC</th><th>Výrobca</th></tr>")
+            append("<h2>3. Zariadenia v lokálnej sieti LAN (${lanDevices.size})</h2><table><tr><th>IP Adresa</th><th>Názov</th><th>Služba</th><th>MAC</th><th>Výrobca</th></tr>")
             lanDevices.forEach { d ->
-                append("<tr><td>${d.ipAddress}</td><td>${d.hostname}</td><td>${d.macAddress}</td><td>${d.vendor}</td></tr>")
+                append("<tr><td>${d.ipAddress}</td><td>${d.hostname}</td><td>${d.serviceTag}</td><td>${d.macAddress}</td><td>${d.vendor}</td></tr>")
             }
             append("</table>")
 
@@ -62,7 +62,7 @@ object ReportExporter {
             append("</body></html>")
         }
 
-        val file = File(context.cacheDir, "NetAudit_Report.html")
+        val file = File(context.cacheDir, "NetAudit_Report_v2.html")
         file.writeText(html)
         shareFile(context, file, "text/html")
     }
@@ -81,7 +81,7 @@ object ReportExporter {
         val titlePaint = Paint().apply { textSize = 16f; isFakeBoldText = true }
 
         var y = 40f
-        canvas.drawText("NetAudit Pro - Diagnostický PDF Report", 30f, y, titlePaint); y += 25f
+        canvas.drawText("NetAudit Pro v2 - Diagnostický PDF Report", 30f, y, titlePaint); y += 25f
         canvas.drawText("Pripojená sieť: ${connected.ssid} (${connected.bssid})", 30f, y, paint); y += 18f
         canvas.drawText("IP: ${connected.localIp} | Brána: ${connected.gatewayIp} | Verejná IP: ${connected.publicIp} (${connected.ispName})", 30f, y, paint); y += 18f
         canvas.drawText("Download: ${connected.downloadMbps} Mbps | Upload: ${connected.uploadMbps} Mbps | Ping Internet: ${connected.internetPingMs} ms", 30f, y, paint); y += 18f
@@ -95,12 +95,12 @@ object ReportExporter {
         y += 15f
         canvas.drawText("Zariadenia v LAN (${lanDevices.size}):", 30f, y, titlePaint); y += 20f
         lanDevices.take(12).forEach { d ->
-            canvas.drawText("${d.ipAddress} | ${d.hostname} | ${d.vendor}", 30f, y, paint)
+            canvas.drawText("${d.ipAddress} | ${d.hostname} (${d.serviceTag}) | ${d.vendor}", 30f, y, paint)
             y += 15f
         }
 
         doc.finishPage(page)
-        val file = File(context.cacheDir, "NetAudit_Report.pdf")
+        val file = File(context.cacheDir, "NetAudit_Report_v2.pdf")
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf")

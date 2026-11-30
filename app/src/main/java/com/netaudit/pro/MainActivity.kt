@@ -2,15 +2,22 @@ package com.netaudit.pro
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
 import android.location.Location
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,15 +29,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.netaudit.pro.data.*
 import com.netaudit.pro.model.*
+import com.netaudit.pro.service.NetworkWatchdogService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.cos
@@ -67,7 +81,7 @@ fun NetAuditApp() {
 
     var currentLocation by remember { mutableStateOf<Location?>(null) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    var radarModeBle by remember { mutableStateOf(false) }
+    var radarSubMode by remember { mutableIntStateOf(0) } // 0 = Wi-Fi Radar, 1 = Channel Graph, 2 = BLE Radar
 
     var wifiList by remember { mutableStateOf<List<WifiNetworkItem>>(emptyList()) }
     var bleList by remember { mutableStateOf<List<BleDeviceItem>>(emptyList()) }
@@ -76,6 +90,7 @@ fun NetAuditApp() {
     var cellularInfo by remember { mutableStateOf(CellularInfo()) }
     var speedStatus by remember { mutableStateOf("Pripravený") }
     var isScanningLan by remember { mutableStateOf(false) }
+    var watchdogRunning by remember { mutableStateOf(false) }
 
     val permissions = remember {
         buildList {
@@ -85,6 +100,9 @@ fun NetAuditApp() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 add(Manifest.permission.BLUETOOTH_SCAN)
                 add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
             }
         }.toTypedArray()
     }
@@ -114,7 +132,7 @@ fun NetAuditApp() {
         topBar = {
             @OptIn(ExperimentalMaterial3Api::class)
             TopAppBar(
-                title = { Text("NetAudit Pro", fontWeight = FontWeight.Bold) },
+                title = { Text("NetAudit Pro v2", fontWeight = FontWeight.Bold) },
                 actions = {
                     IconButton(onClick = {
                         scope.launch {
@@ -140,18 +158,24 @@ fun NetAuditApp() {
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    icon = { Icon(Icons.Default.Wifi, null) },
-                    label = { Text("Sieť & LAN") }
+                    icon = { Icon(Icons.Default.Map, null) },
+                    label = { Text("Heatmap") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
-                    icon = { Icon(Icons.Default.Build, null) },
-                    label = { Text("Toolbox & 5G") }
+                    icon = { Icon(Icons.Default.Wifi, null) },
+                    label = { Text("Sieť & LAN") }
                 )
                 NavigationBarItem(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
+                    icon = { Icon(Icons.Default.Build, null) },
+                    label = { Text("Toolbox") }
+                )
+                NavigationBarItem(
+                    selected = selectedTab == 4,
+                    onClick = { selectedTab = 4 },
                     icon = { Icon(Icons.Default.Assessment, null) },
                     label = { Text("Audit") }
                 )
@@ -160,13 +184,15 @@ fun NetAuditApp() {
     ) { padding ->
         Box(modifier = Modifier.padding(padding).fillMaxSize()) {
             when (selectedTab) {
-                0 -> RadarScreen(
+                0 -> RadarAndChannelsScreen(
                     wifiList = wifiList,
                     bleList = bleList,
-                    radarModeBle = radarModeBle,
-                    onToggleMode = { radarModeBle = it }
+                    subMode = radarSubMode,
+                    recommendedChannel24 = wifiScanner.recommendBest24GhzChannel(wifiList),
+                    onSelectMode = { radarSubMode = it }
                 )
-                1 -> ConnectedNetworkScreen(
+                1 -> HeatmapScreen(connectedInfo = connectedInfo)
+                2 -> ConnectedNetworkScreen(
                     info = connectedInfo,
                     lanDevices = lanDevices,
                     roamingEvents = netAnalyzer.roamingHistory,
@@ -186,16 +212,26 @@ fun NetAuditApp() {
                         }
                     }
                 )
-                2 -> ToolboxAndCellularScreen(
+                3 -> ToolboxAndCellularScreen(
                     cellular = cellularInfo,
                     lanDevices = lanDevices,
                     netAnalyzer = netAnalyzer
                 )
-                3 -> AuditExportScreen(
+                4 -> AuditExportScreen(
                     connected = connectedInfo,
                     wifiList = wifiList,
                     lanDevices = lanDevices,
-                    cellular = cellularInfo
+                    cellular = cellularInfo,
+                    watchdogRunning = watchdogRunning,
+                    onToggleWatchdog = { enable ->
+                        val intent = Intent(context, NetworkWatchdogService::class.java)
+                        if (enable) {
+                            ContextCompat.startForegroundService(context, intent)
+                        } else {
+                            context.stopService(intent)
+                        }
+                        watchdogRunning = enable
+                    }
                 )
             }
         }
@@ -203,61 +239,105 @@ fun NetAuditApp() {
 }
 
 @Composable
-fun RadarScreen(
+fun RadarAndChannelsScreen(
     wifiList: List<WifiNetworkItem>,
     bleList: List<BleDeviceItem>,
-    radarModeBle: Boolean,
-    onToggleMode: (Boolean) -> Unit
+    subMode: Int,
+    recommendedChannel24: Int,
+    onSelectMode: (Int) -> Unit
 ) {
     Column(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             FilterChip(
-                selected = !radarModeBle,
-                onClick = { onToggleMode(false) },
+                selected = subMode == 0,
+                onClick = { onSelectMode(0) },
                 label = { Text("Wi-Fi (${wifiList.size})") }
             )
             FilterChip(
-                selected = radarModeBle,
-                onClick = { onToggleMode(true) },
-                label = { Text("Bluetooth BLE (${bleList.size})") }
+                selected = subMode == 1,
+                onClick = { onSelectMode(1) },
+                label = { Text("Kanály") }
+            )
+            FilterChip(
+                selected = subMode == 2,
+                onClick = { onSelectMode(2) },
+                label = { Text("BLE (${bleList.size})") }
             )
         }
 
-        Canvas(modifier = Modifier.fillMaxWidth().height(190.dp).padding(vertical = 8.dp)) {
-            val center = Offset(size.width / 2, size.height / 2)
-            val maxR = size.minDimension / 2.1f
-            listOf(0.33f, 0.66f, 1f).forEach { factor ->
-                drawCircle(Color(0xFF38BDF8).copy(alpha = 0.25f), maxR * factor, center, style = Stroke(2f))
-            }
-            drawCircle(Color(0xFF4ADE80), 8f, center)
+        if (subMode == 1) {
+            // Graf zarušenia kanálov 2.4 GHz
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Column(modifier = Modifier.padding(12.dp)) {
+                    Text("Zarušenie kanálov 2.4 GHz", fontWeight = FontWeight.Bold)
+                    Text("Odporúčaný najčistejší kanál: CH $recommendedChannel24", color = Color(0xFF4ADE80), fontSize = 13.sp)
+                    Spacer(Modifier.height(8.dp))
+                    val ch24Nets = wifiList.filter { it.band == "2.4 GHz" }
+                    Canvas(modifier = Modifier.fillMaxWidth().height(170.dp)) {
+                        val w = size.width
+                        val h = size.height - 20f
+                        // Os X (kanály 1..13)
+                        drawLine(Color.Gray, Offset(0f, h), Offset(w, h), 2f)
+                        ch24Nets.forEachIndexed { idx, net ->
+                            val centerX = ((net.channel.coerceIn(1, 13) - 1) / 12f) * (w - 60f) + 30f
+                            val halfWidth = (w / 13f) * 2.1f
+                            val strengthNorm = ((net.rssiDbm + 100) / 70f).coerceIn(0.1f, 1f)
+                            val peakY = h - (h * strengthNorm)
+                            val color = listOf(Color(0xFF38BDF8), Color(0xFF4ADE80), Color(0xFFF59E0B), Color(0xFFF87171))[idx % 4]
 
-            if (!radarModeBle) {
-                wifiList.take(15).forEachIndexed { idx, wifi ->
-                    val angle = (idx * 137.5) * (Math.PI / 180.0)
-                    val normDist = (wifi.estimatedDistanceMeters / 40.0).coerceIn(0.1, 1.0).toFloat()
-                    val pos = Offset(
-                        center.x + (maxR * normDist * cos(angle)).toFloat(),
-                        center.y + (maxR * normDist * sin(angle)).toFloat()
-                    )
-                    val dotColor = if (wifi.isEvilTwinSuspect || wifi.hasWps) Color(0xFFF87171) else Color(0xFF38BDF8)
-                    drawCircle(dotColor, 10f, pos)
+                            val path = Path().apply {
+                                moveTo((centerX - halfWidth).coerceAtLeast(0f), h)
+                                quadraticBezierTo(centerX, peakY - 25f, (centerX + halfWidth).coerceAtMost(w), h)
+                            }
+                            drawPath(path, color.copy(alpha = 0.25f))
+                            drawPath(path, color, style = Stroke(3f))
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        (1..13).forEach { ch ->
+                            Text("$ch", fontSize = 10.sp, color = if (ch == recommendedChannel24) Color(0xFF4ADE80) else Color.Gray)
+                        }
+                    }
                 }
-            } else {
-                bleList.take(15).forEachIndexed { idx, ble ->
-                    val angle = (idx * 97.5) * (Math.PI / 180.0)
-                    val normDist = (ble.estimatedDistanceMeters / 25.0).coerceIn(0.1, 1.0).toFloat()
-                    val pos = Offset(
-                        center.x + (maxR * normDist * cos(angle)).toFloat(),
-                        center.y + (maxR * normDist * sin(angle)).toFloat()
-                    )
-                    val dotColor = if (ble.isTrackerSuspect) Color(0xFFEF4444) else Color(0xFFA78BFA)
-                    drawCircle(dotColor, 10f, pos)
+            }
+        } else {
+            // Kruhový Wi-Fi / BLE Radar
+            Canvas(modifier = Modifier.fillMaxWidth().height(185.dp).padding(vertical = 6.dp)) {
+                val center = Offset(size.width / 2, size.height / 2)
+                val maxR = size.minDimension / 2.1f
+                listOf(0.33f, 0.66f, 1f).forEach { factor ->
+                    drawCircle(Color(0xFF38BDF8).copy(alpha = 0.25f), maxR * factor, center, style = Stroke(2f))
+                }
+                drawCircle(Color(0xFF4ADE80), 8f, center)
+
+                if (subMode == 0) {
+                    wifiList.take(15).forEachIndexed { idx, wifi ->
+                        val angle = (idx * 137.5) * (Math.PI / 180.0)
+                        val normDist = (wifi.estimatedDistanceMeters / 40.0).coerceIn(0.1, 1.0).toFloat()
+                        val pos = Offset(
+                            center.x + (maxR * normDist * cos(angle)).toFloat(),
+                            center.y + (maxR * normDist * sin(angle)).toFloat()
+                        )
+                        val dotColor = if (wifi.isEvilTwinSuspect || wifi.hasWps) Color(0xFFF87171) else Color(0xFF38BDF8)
+                        drawCircle(dotColor, 10f, pos)
+                    }
+                } else {
+                    bleList.take(15).forEachIndexed { idx, ble ->
+                        val angle = (idx * 97.5) * (Math.PI / 180.0)
+                        val normDist = (ble.estimatedDistanceMeters / 25.0).coerceIn(0.1, 1.0).toFloat()
+                        val pos = Offset(
+                            center.x + (maxR * normDist * cos(angle)).toFloat(),
+                            center.y + (maxR * normDist * sin(angle)).toFloat()
+                        )
+                        val dotColor = if (ble.isTrackerSuspect) Color(0xFFEF4444) else Color(0xFFA78BFA)
+                        drawCircle(dotColor, 10f, pos)
+                    }
                 }
             }
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!radarModeBle) {
+            if (subMode != 2) {
                 items(wifiList) { w ->
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp)) {
@@ -300,6 +380,96 @@ fun RadarScreen(
 }
 
 @Composable
+fun HeatmapScreen(connectedInfo: ConnectedNetworkInfo) {
+    val context = LocalContext.current
+    var floorplanBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val points = remember { mutableStateListOf<HeatmapPoint>() }
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) {
+            floorplanBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
+            } else {
+                @Suppress("DEPRECATION")
+                MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Wi-Fi Heatmap (Tepelná mapa signálu)", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        Text("Aktuálny signál (${connectedInfo.ssid}): ${connectedInfo.rssiDbm} dBm. Ťukni na plochu nižšie na uloženie bodu.", fontSize = 12.sp, color = Color.LightGray)
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { imagePicker.launch("image/*") }) { Text("Nahrať pôdorys") }
+            OutlinedButton(onClick = { points.clear() }) { Text("Vymazať body (${points.size})") }
+        }
+
+        Surface(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            color = Color(0xFF1E293B),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(connectedInfo.rssiDbm) {
+                        detectTapGestures { offset ->
+                            val xf = (offset.x / size.width).coerceIn(0f, 1f)
+                            val yf = (offset.y / size.height).coerceIn(0f, 1f)
+                            points.add(HeatmapPoint(xf, yf, connectedInfo.rssiDbm, "${connectedInfo.rssiDbm} dBm"))
+                        }
+                    }
+            ) {
+                if (floorplanBitmap != null) {
+                    Image(
+                        bitmap = floorplanBitmap!!.asImageBitmap(),
+                        contentDescription = "Pôdorys",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    // Mriežka ak nie je nahraný obrázok
+                    if (floorplanBitmap == null) {
+                        val step = 60f
+                        var x = step
+                        while (x < size.width) {
+                            drawLine(Color.White.copy(alpha = 0.08f), Offset(x, 0f), Offset(x, size.height), 1f)
+                            x += step
+                        }
+                        var y = step
+                        while (y < size.height) {
+                            drawLine(Color.White.copy(alpha = 0.08f), Offset(0f, y), Offset(size.width, y), 1f)
+                            y += step
+                        }
+                    }
+                    // Vykreslenie tepelných zón
+                    points.forEach { pt ->
+                        val center = Offset(pt.xFraction * size.width, pt.yFraction * size.height)
+                        val zoneColor = when {
+                            pt.rssiDbm >= -60 -> Color(0xFF22C55E) // Zelená - výborný
+                            pt.rssiDbm >= -75 -> Color(0xFFEAB308) // Žltá - stredný
+                            else -> Color(0xFFEF4444)              // Červená - slabý
+                        }
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(zoneColor.copy(alpha = 0.65f), Color.Transparent),
+                                center = center,
+                                radius = 130f
+                            ),
+                            radius = 130f,
+                            center = center
+                        )
+                        drawCircle(Color.White, 6f, center)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun ConnectedNetworkScreen(
     info: ConnectedNetworkInfo,
     lanDevices: List<LanDevice>,
@@ -309,6 +479,36 @@ fun ConnectedNetworkScreen(
     onRunSpeedTest: () -> Unit,
     onScanLan: () -> Unit
 ) {
+    val context = LocalContext.current
+    var showQrDialog by remember { mutableStateOf(false) }
+    var wifiPassword by remember { mutableStateOf("") }
+
+    if (showQrDialog) {
+        AlertDialog(
+            onDismissRequest = { showQrDialog = false },
+            title = { Text("Zdieľať Wi-Fi cez QR kód") },
+            text = {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Sieť: ${info.ssid}", fontWeight = FontWeight.Bold)
+                    OutlinedTextField(
+                        value = wifiPassword,
+                        onValueChange = { wifiPassword = it },
+                        label = { Text("Zadaj heslo k Wi-Fi") }
+                    )
+                    val qrBmp = remember(info.ssid, wifiPassword) {
+                        QrGenerator.generateWifiQrBitmap(info.ssid, wifiPassword)
+                    }
+                    if (qrBmp != null) {
+                        Image(bitmap = qrBmp.asImageBitmap(), contentDescription = "WiFi QR", modifier = Modifier.size(200.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showQrDialog = false }) { Text("Zavrieť") }
+            }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -329,9 +529,19 @@ fun ConnectedNetworkScreen(
                     Text("Ping Internet: ${info.internetPingMs} ms (Jitter ${info.internetJitterMs} ms, Loss ${info.internetLossPercent}%)", fontSize = 13.sp)
                     Text("Verejná IP: ${info.publicIp} (${info.ispName}, ${info.country})", fontSize = 13.sp, color = Color(0xFF38BDF8))
                     Spacer(Modifier.height(8.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(onClick = onRunSpeedTest) { Text("Speedtest") }
-                        Text("↓ ${info.downloadMbps} Mbps  ↑ ${info.uploadMbps} Mbps ($speedStatus)", fontSize = 13.sp)
+                        Text("↓ ${info.downloadMbps}  ↑ ${info.uploadMbps} Mbps ($speedStatus)", fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            if (info.gatewayIp.contains(".")) {
+                                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse("http://${info.gatewayIp}"))
+                                context.startActivity(browserIntent)
+                            }
+                        }) { Text("Admin routera") }
+                        OutlinedButton(onClick = { showQrDialog = true }) { Text("QR kód Wi-Fi") }
                     }
                 }
             }
@@ -351,17 +561,18 @@ fun ConnectedNetworkScreen(
         }
 
         item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onScanLan, enabled = !isScanningLan) {
-                    Text(if (isScanningLan) "Skenujem LAN..." else "Skenovať zariadenia v LAN (${lanDevices.size})")
-                }
+            Button(onClick = onScanLan, enabled = !isScanningLan) {
+                Text(if (isScanningLan) "Skenujem LAN + mDNS..." else "Skenovať zariadenia v LAN (${lanDevices.size})")
             }
         }
 
         items(lanDevices) { dev ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(10.dp)) {
-                    Text("${dev.ipAddress} – ${dev.hostname}", fontWeight = FontWeight.Bold)
+                    Row {
+                        Text("${dev.ipAddress} – ${dev.hostname}", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                        Text(dev.serviceTag, fontSize = 11.sp, color = Color(0xFF38BDF8))
+                    }
                     Text("MAC: ${dev.macAddress} | ${dev.vendor}", fontSize = 12.sp, color = Color.LightGray)
                 }
             }
@@ -398,7 +609,7 @@ fun ToolboxAndCellularScreen(
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Sieťový Toolbox", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Sieťový Toolbox & SSL Inšpektor", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     OutlinedTextField(
                         value = targetIp,
                         onValueChange = { targetIp = it },
@@ -406,14 +617,13 @@ fun ToolboxAndCellularScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (lanDevices.isNotEmpty()) {
-                        Text("Rýchly výber z LAN:", fontSize = 12.sp, color = Color.Gray)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             lanDevices.take(3).forEach { dev ->
                                 AssistChip(onClick = { targetIp = dev.ipAddress }, label = { Text(dev.ipAddress) })
                             }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Button(onClick = {
                             scope.launch {
                                 toolOutput = "Skenujem porty na $targetIp..."
@@ -421,18 +631,26 @@ fun ToolboxAndCellularScreen(
                                 toolOutput = if (open.isEmpty()) "Žiadne rizikové porty na $targetIp nie sú otvorené."
                                 else open.joinToString("\n") { "Port ${it.first}: ${it.second}" }
                             }
-                        }) { Text("Port Scan") }
+                        }) { Text("Porty") }
 
                         Button(onClick = {
                             scope.launch {
-                                toolOutput = "Spúšťam Traceroute na $targetIp..."
+                                toolOutput = "Kontrolujem SSL/TLS certifikát pre $targetIp..."
+                                val res = netAnalyzer.inspectSslCertificate(targetIp)
+                                toolOutput = "${res.summary}\nVydavateľ: ${res.issuer}\nPlatnosť: ${res.validFrom} až ${res.validUntil}"
+                            }
+                        }) { Text("SSL/MITM") }
+
+                        Button(onClick = {
+                            scope.launch {
+                                toolOutput = "Traceroute na $targetIp..."
                                 toolOutput = netAnalyzer.runTraceroute(targetIp).joinToString("\n")
                             }
-                        }) { Text("Traceroute") }
+                        }) { Text("Trace") }
 
                         Button(onClick = {
                             scope.launch {
-                                toolOutput = "WHOIS dopyt pre $targetIp..."
+                                toolOutput = "WHOIS pre $targetIp..."
                                 toolOutput = netAnalyzer.runWhois(targetIp)
                             }
                         }) { Text("WHOIS") }
@@ -470,7 +688,9 @@ fun AuditExportScreen(
     connected: ConnectedNetworkInfo,
     wifiList: List<WifiNetworkItem>,
     lanDevices: List<LanDevice>,
-    cellular: CellularInfo
+    cellular: CellularInfo,
+    watchdogRunning: Boolean,
+    onToggleWatchdog: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val issues = remember(connected, wifiList) {
@@ -487,7 +707,21 @@ fun AuditExportScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Bezpečnostný a technický audit", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Bezpečnostný audit & Strážca siete", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Strážca siete na pozadí (Watchdog)", fontWeight = FontWeight.Bold)
+                    Text("Upozorní notifikáciou na Evil Twin útoky", fontSize = 12.sp, color = Color.Gray)
+                }
+                Switch(checked = watchdogRunning, onCheckedChange = onToggleWatchdog)
+            }
+        }
+
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp)) {
                 if (issues.isEmpty()) {

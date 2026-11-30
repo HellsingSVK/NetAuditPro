@@ -24,6 +24,7 @@ data class WifiNetworkItem(
 data class ConnectedNetworkInfo(
     val ssid: String = "Nepripojené",
     val bssid: String = "-",
+    val rssiDbm: Int = -100,
     val localIp: String = "-",
     val gatewayIp: String = "-",
     val subnetMask: String = "-",
@@ -50,8 +51,8 @@ data class LanDevice(
     val ipAddress: String,
     val macAddress: String,
     val hostname: String,
-    val vendor: String,
-    val openPorts: List<Pair<Int, String>> = emptyList()
+    val serviceTag: String,
+    val vendor: String
 )
 
 data class BleDeviceItem(
@@ -83,4 +84,22 @@ data class RoamingEvent(
     val fromBssid: String,
     val toBssid: String,
     val signalDbm: Int
+)
+
+data class HeatmapPoint(
+    val xFraction: Float,
+    val yFraction: Float,
+    val rssiDbm: Int,
+    val label: String
+)
+
+data class SslAuditResult(
+    val host: String,
+    val subject: String,
+    val issuer: String,
+    val validFrom: String,
+    val validUntil: String,
+    val isValidNow: Boolean,
+    val isSuspectMitm: Boolean,
+    val summary: String
 )

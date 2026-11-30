@@ -96,6 +96,17 @@ class WifiScannerManager(private val context: Context) {
         }.sortedByDescending { it.rssiDbm }
     }
 
+    fun recommendBest24GhzChannel(networks: List<WifiNetworkItem>): Int {
+        val candidates = listOf(1, 6, 11)
+        val ch24 = networks.filter { it.band == "2.4 GHz" }
+        return candidates.minByOrNull { cand ->
+            ch24.sumOf { net ->
+                val diff = abs(net.channel - cand)
+                if (diff <= 2) (100 + net.rssiDbm).coerceAtLeast(1) * (3 - diff) else 0
+            }
+        } ?: 1
+    }
+
     private fun parseSecurity(cap: String): String {
         return when {
             cap.contains("SAE") || cap.contains("WPA3") -> "WPA3"

@@ -5,14 +5,18 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import com.netaudit.pro.model.ConnectedNetworkInfo
 import com.netaudit.pro.model.LanDevice
 import com.netaudit.pro.model.RoamingEvent
+import com.netaudit.pro.model.SslAuditResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.BufferedReader
@@ -26,15 +30,20 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.security.cert.X509Certificate
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 import kotlin.math.sqrt
 
 class ConnectedNetworkAnalyzer(private val context: Context) {
 
     private val connectivityManager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+    private val nsdManager = context.getSystemService(Context.NSD_SERVICE) as NsdManager
 
     private var lastConnectedBssid: String? = null
     val roamingHistory = mutableListOf<RoamingEvent>()
@@ -76,6 +85,7 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
         ConnectedNetworkInfo(
             ssid = ssid,
             bssid = bssid,
+            rssiDbm = rssi,
             localIp = localIp,
             gatewayIp = gatewayIp,
             subnetMask = subnetMask,
@@ -222,6 +232,7 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
 
     suspend fun scanLanDevices(localIp: String): List<LanDevice> = withContext(Dispatchers.IO) {
         if (!localIp.contains(".")) return@withContext emptyList()
+        val mdnsMap = discoverMdnsServices()
         val prefix = localIp.substringBeforeLast(".")
         val activeIps = coroutineScope {
             (1..254).map { host ->
@@ -238,9 +249,14 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
         }
 
         val arpMap = readArpTable()
-        activeIps.map { ip ->
-            val mac = arpMap[ip] ?: "Neznáma MAC (Android 10+ ochrana)"
-            val hostName = try {
+        val combinedIps = (activeIps + mdnsMap.keys).distinct().sortedBy {
+            it.substringAfterLast(".").toIntOrNull() ?: 999
+        }
+
+        combinedIps.map { ip ->
+            val mac = arpMap[ip] ?: "Chránené Androidom 10+"
+            val mdnsInfo = mdnsMap[ip]
+            val hostName = mdnsInfo?.first ?: try {
                 val hn = InetAddress.getByName(ip).canonicalHostName
                 if (hn == ip) "Zariadenie $ip" else hn
             } catch (_: Exception) {
@@ -250,9 +266,55 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
                 ipAddress = ip,
                 macAddress = mac,
                 hostname = hostName,
+                serviceTag = mdnsInfo?.second ?: "ICMP / Host",
                 vendor = OuiLookup.getVendor(mac)
             )
         }
+    }
+
+    private suspend fun discoverMdnsServices(): Map<String, Pair<String, String>> = withContext(Dispatchers.IO) {
+        val found = ConcurrentHashMap<String, Pair<String, String>>()
+        val serviceTypes = listOf(
+            "_http._tcp." to "Web / IoT",
+            "_googlecast._tcp." to "Chromecast / Smart TV",
+            "_ipp._tcp." to "Sieťová tlačiareň",
+            "_airplay._tcp." to "Apple AirPlay",
+            "_smb._tcp." to "NAS / Zdieľanie"
+        )
+        val listeners = mutableListOf<NsdManager.DiscoveryListener>()
+        try {
+            serviceTypes.forEach { (type, label) ->
+                val listener = object : NsdManager.DiscoveryListener {
+                    override fun onDiscoveryStarted(regType: String) {}
+                    override fun onServiceFound(service: NsdServiceInfo) {
+                        try {
+                            @Suppress("DEPRECATION")
+                            nsdManager.resolveService(service, object : NsdManager.ResolveListener {
+                                override fun onResolveFailed(si: NsdServiceInfo, err: Int) {}
+                                override fun onServiceResolved(resolved: NsdServiceInfo) {
+                                    @Suppress("DEPRECATION")
+                                    val ip = resolved.host?.hostAddress ?: return
+                                    found[ip] = resolved.serviceName to label
+                                }
+                            })
+                        } catch (_: Exception) {}
+                    }
+                    override fun onServiceLost(service: NsdServiceInfo) {}
+                    override fun onDiscoveryStopped(serviceType: String) {}
+                    override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {}
+                    override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+                }
+                listeners.add(listener)
+                nsdManager.discoverServices(type, NsdManager.PROTOCOL_DNS_SD, listener)
+            }
+            delay(1800)
+        } catch (_: Exception) {
+        } finally {
+            listeners.forEach { l ->
+                try { nsdManager.stopServiceDiscovery(l) } catch (_: Exception) {}
+            }
+        }
+        found
     }
 
     private fun readArpTable(): Map<String, String> {
@@ -269,6 +331,44 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
             }
         } catch (_: Exception) { }
         return result
+    }
+
+    suspend fun inspectSslCertificate(rawHost: String): SslAuditResult = withContext(Dispatchers.IO) {
+        val host = rawHost.removePrefix("https://").removePrefix("http://").substringBefore("/").trim()
+        try {
+            val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val socket = factory.createSocket() as SSLSocket
+            socket.connect(InetSocketAddress(host, 443), 3500)
+            socket.startHandshake()
+            val certs = socket.session.peerCertificates
+            val x509 = certs.firstOrNull() as? X509Certificate
+            socket.close()
+
+            if (x509 == null) {
+                return@withContext SslAuditResult(host, "-", "-", "-", "-", false, true, "Server nevrátil X.509 certifikát!")
+            }
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val now = Date()
+            val validNow = now.after(x509.notBefore) && now.before(x509.notAfter)
+            val issuer = x509.issuerX500Principal.name
+            val subject = x509.subjectX500Principal.name
+            val isSelfSigned = issuer == subject
+
+            SslAuditResult(
+                host = host,
+                subject = subject,
+                issuer = issuer,
+                validFrom = fmt.format(x509.notBefore),
+                validUntil = fmt.format(x509.notAfter),
+                isValidNow = validNow && !isSelfSigned,
+                isSuspectMitm = isSelfSigned || !validNow,
+                summary = if (isSelfSigned) "VAROVANIE: Self-signed certifikát (možný MITM/proxy odposluch)!"
+                          else if (!validNow) "VAROVANIE: Certifikát je expirovaný!"
+                          else "Bezpečné: Platný TLS certifikát"
+            )
+        } catch (e: Exception) {
+            SslAuditResult(host, "-", "-", "-", "-", false, true, "Chyba TLS spojenia: ${e.message}")
+        }
     }
 
     suspend fun scanPorts(ip: String): List<Pair<Int, String>> = withContext(Dispatchers.IO) {
