@@ -11,8 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -225,7 +223,6 @@ fun RadarScreen(
             )
         }
 
-        // Vizuálny kruhový radar
         Canvas(modifier = Modifier.fillMaxWidth().height(190.dp).padding(vertical = 8.dp)) {
             val center = Offset(size.width / 2, size.height / 2)
             val maxR = size.minDimension / 2.1f

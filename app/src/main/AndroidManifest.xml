@@ -23,7 +23,7 @@
         android:allowBackup="true"
         android:label="NetAudit Pro"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
         android:usesCleartextTraffic="true">
 
         <activity

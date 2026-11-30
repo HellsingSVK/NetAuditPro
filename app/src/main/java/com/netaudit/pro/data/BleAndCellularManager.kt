@@ -40,11 +40,9 @@ class BleAndCellularManager(private val context: Context) {
                 val name = record?.deviceName ?: device.name ?: "Neznáme BLE zariadenie"
                 val txPower = if (result.txPower != ScanResult.TX_POWER_NOT_PRESENT) result.txPower else -59
 
-                // Výpočet vzdialenosti podľa RSSI a TxPower
                 val ratio = (txPower - result.rssi) / 20.0
                 val dist = (10.0.pow(ratio) * 10.0).roundToInt() / 10.0
 
-                // Identifikácia typu zariadenia a trackerov (Apple AirTag / Samsung SmartTag / Tile)
                 val mfgData = record?.manufacturerSpecificData
                 val isAppleTracker = mfgData?.get(0x004C) != null && name == "Neznáme BLE zariadenie"
                 val isSamsungTracker = mfgData?.get(0x0075) != null && name == "Neznáme BLE zariadenie"
@@ -60,7 +58,6 @@ class BleAndCellularManager(private val context: Context) {
                     else -> "BLE Príslušenstvo"
                 }
 
-                // Sledovanie pohybu neznámeho trackera cez GPS zóny (>300m od seba)
                 val loc = getLocation()
                 if (loc != null && (isAppleTracker || isSamsungTracker || isTile)) {
                     val list = trackerLocations.getOrPut(mac) { mutableListOf() }

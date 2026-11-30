@@ -38,7 +38,7 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
 
     private var lastConnectedBssid: String? = null
     val roamingHistory = mutableListOf<RoamingEvent>()
-    val ssid = wifiInfo?.ssid?.removeSurrounding("\"") ?: "Wi-Fi"
+
     @SuppressLint("MissingPermission")
     suspend fun inspectConnection(): ConnectedNetworkInfo = withContext(Dispatchers.IO) {
         val network = connectivityManager.activeNetwork ?: return@withContext ConnectedNetworkInfo()
@@ -47,11 +47,11 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
 
         @Suppress("DEPRECATION")
         val wifiInfo = wifiManager.connectionInfo
-        val ssid = wifiInfo?.ssid?.removeSurrounding(""") ?: "Wi-Fi"
+        val rawSsid = wifiInfo?.ssid ?: "Wi-Fi"
+        val ssid = rawSsid.trim('"')
         val bssid = wifiInfo?.bssid ?: "-"
         val rssi = wifiInfo?.rssi ?: -100
 
-        // Detekcia Roamingu (prechod medzi BSSID na rovnakom SSID)
         if (bssid != "-" && lastConnectedBssid != null && lastConnectedBssid != bssid) {
             val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
             roamingHistory.add(0, RoamingEvent(time, ssid, lastConnectedBssid!!, bssid, rssi))
@@ -67,14 +67,10 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
         val dnsList = linkProps.dnsServers.mapNotNull { it.hostAddress }
         val isCaptive = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)
 
-        // Ping na router a internet
         val routerStats = if (gatewayIp != "-") measurePingAndJitter(gatewayIp, 4) else Triple(-1.0, 0.0, 100)
         val internetStats = measurePingAndJitter("1.1.1.1", 4)
 
-        // Kontrola DNS proti spoofingu (porovnanie systémového DNS s DoH Cloudflare)
         val (isSpoofed, dnsDetail) = checkDnsIntegrity()
-
-        // Verejná IP + ISP
         val (pubIp, isp, country) = fetchPublicIpInfo()
 
         ConnectedNetworkInfo(

@@ -15,7 +15,7 @@ import kotlin.math.roundToInt
 class WifiScannerManager(private val context: Context) {
 
     private val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
-    private val bestSignalMap = mutableMapOf<String, Triple<Int, Double, Double>>() // BSSID -> (RSSI, Lat, Lon)
+    private val bestSignalMap = mutableMapOf<String, Triple<Int, Double, Double>>()
 
     @SuppressLint("MissingPermission")
     fun triggerScanAndGetResults(currentLocation: Location?): List<WifiNetworkItem> {
@@ -23,7 +23,6 @@ class WifiScannerManager(private val context: Context) {
         wifiManager.startScan()
         val rawResults = wifiManager.scanResults ?: emptyList()
 
-        // Počítanie výskytu SSID pre detekciu Mesh sietí a Evil Twin
         val bySsid = rawResults.filter { !it.SSID.isNullOrEmpty() }.groupBy { it.SSID }
 
         return rawResults.map { sr ->
@@ -63,11 +62,9 @@ class WifiScannerManager(private val context: Context) {
             val isMesh = sameSsidGroup.size > 1 && sameSsidGroup.map { parseSecurity(it.capabilities) }.distinct().size == 1
             val isEvilTwin = sameSsidGroup.size > 1 && sameSsidGroup.map { parseSecurity(it.capabilities) }.distinct().size > 1
 
-            // FSPL odhad vzdialenosti
             val exp = (27.55 - (20.0 * log10(freq.toDouble())) + abs(sr.level)) / 20.0
             val dist = (10.0.pow(exp) * 10.0).roundToInt() / 10.0
 
-            // Uloženie GPS najsilnejšieho signálu
             if (currentLocation != null) {
                 val prev = bestSignalMap[sr.BSSID]
                 if (prev == null || sr.level > prev.first) {
