@@ -6,6 +6,7 @@ import android.location.Location
 import android.net.wifi.ScanResult
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.netaudit.pro.model.NetworkCategory
 import com.netaudit.pro.model.WifiNetworkItem
 import kotlin.math.abs
 import kotlin.math.log10
@@ -62,6 +63,16 @@ class WifiScannerManager(private val context: Context) {
             val isMesh = sameSsidGroup.size > 1 && sameSsidGroup.map { parseSecurity(it.capabilities) }.distinct().size == 1
             val isEvilTwin = sameSsidGroup.size > 1 && sameSsidGroup.map { parseSecurity(it.capabilities) }.distinct().size > 1
 
+            val isFreeWifi = security.startsWith("Open")
+            val isMobileHotspot = detectMobileHotspot(ssid, sr.BSSID, isMesh)
+
+            val category = when {
+                isEvilTwin || hasWps || security.startsWith("WEP") -> NetworkCategory.SECURITY_RISK
+                isFreeWifi -> NetworkCategory.FREE_WIFI
+                isMobileHotspot -> NetworkCategory.MOBILE_HOTSPOT
+                else -> NetworkCategory.SECURE_WIFI
+            }
+
             val exp = (27.55 - (20.0 * log10(freq.toDouble())) + abs(sr.level)) / 20.0
             val dist = (10.0.pow(exp) * 10.0).roundToInt() / 10.0
 
@@ -89,11 +100,27 @@ class WifiScannerManager(private val context: Context) {
                 hasWps = hasWps,
                 isEvilTwinSuspect = isEvilTwin,
                 isMeshNode = isMesh,
+                isFreeWifi = isFreeWifi,
+                isMobileHotspot = isMobileHotspot,
+                category = category,
                 vendor = OuiLookup.getVendor(sr.BSSID),
                 bestLat = bestGps?.second,
                 bestLon = bestGps?.third
             )
         }.sortedByDescending { it.rssiDbm }
+    }
+
+    private fun detectMobileHotspot(ssid: String, bssid: String?, isMesh: Boolean): Boolean {
+        if (isMesh) return false
+        val lower = ssid.lowercase()
+        val hotspotKeywords = listOf(
+            "iphone", "ipad", "galaxy", "samsung", "xiaomi", "redmi", "poco",
+            "huawei", "honor", "pixel", "oneplus", "realme", "oppo", "vivo",
+            "hotspot", "androidap", "mi ", "motorola", "sony xperia"
+        )
+        if (hotspotKeywords.any { lower.contains(it) }) return true
+        // Android a iOS pri zdieľaní hotspotu používajú lokálne administrovanú MAC adresu (2., 6., A, E na druhom znaku)
+        return OuiLookup.isLocallyAdministeredMac(bssid)
     }
 
     fun recommendBest24GhzChannel(networks: List<WifiNetworkItem>): Int {

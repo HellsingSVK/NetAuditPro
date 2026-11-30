@@ -32,7 +32,7 @@ object ReportExporter {
             append("th,td{border:1px solid #334155;padding:8px;text-align:left;} th{background:#1e293b;}")
             append(".warn{color:#f87171;font-weight:bold;} .ok{color:#4ade80;}")
             append("</style></head><body>")
-            append("<h1>NetAudit Pro v2 – Technický Audit Siete</h1><p>Vygenerované: $dateStr</p>")
+            append("<h1>NetAudit Pro v3 – Technický Audit Siete</h1><p>Vygenerované: $dateStr</p>")
 
             append("<h2>1. Pripojená Wi-Fi a Internet</h2><ul>")
             append("<li><b>SSID / BSSID:</b> ${connected.ssid} (${connected.bssid})</li>")
@@ -44,10 +44,10 @@ object ReportExporter {
             append("<li><b>Verejná IP / ISP:</b> ${connected.publicIp} (${connected.ispName}, ${connected.country})</li>")
             append("</ul>")
 
-            append("<h2>2. Okolité Wi-Fi siete (${wifiList.size})</h2><table><tr><th>SSID</th><th>BSSID</th><th>Pásmo/Kanál</th><th>Signál</th><th>Štandard</th><th>Bezpečnosť</th><th>Výrobca</th></tr>")
+            append("<h2>2. Okolité Wi-Fi siete (${wifiList.size})</h2><table><tr><th>SSID</th><th>Typ</th><th>Pásmo/Kanál</th><th>Signál</th><th>Štandard</th><th>Bezpečnosť</th><th>Výrobca</th></tr>")
             wifiList.forEach { w ->
-                val secClass = if (w.isEvilTwinSuspect || w.hasWps || w.securityType.contains("Open")) "warn" else "ok"
-                append("<tr><td>${w.ssid}</td><td>${w.bssid}</td><td>${w.band} (CH ${w.channel} / ${w.channelWidthMhz}MHz)</td><td>${w.rssiDbm} dBm (${w.estimatedDistanceMeters}m)</td><td>${w.wifiGeneration}</td><td class='$secClass'>${w.securityType}${if (w.hasWps) " + WPS" else ""}${if (w.isEvilTwinSuspect) " [EVIL TWIN!]" else ""}</td><td>${w.vendor}</td></tr>")
+                val secClass = if (w.isEvilTwinSuspect || w.hasWps || w.isFreeWifi) "warn" else "ok"
+                append("<tr><td>${w.ssid}</td><td>${w.category.shortBadge}</td><td>${w.band} (CH ${w.channel} / ${w.channelWidthMhz}MHz)</td><td>${w.rssiDbm} dBm (${w.estimatedDistanceMeters}m)</td><td>${w.wifiGeneration}</td><td class='$secClass'>${w.securityType}${if (w.hasWps) " + WPS" else ""}${if (w.isEvilTwinSuspect) " [EVIL TWIN!]" else ""}</td><td>${w.vendor}</td></tr>")
             }
             append("</table>")
 
@@ -62,7 +62,7 @@ object ReportExporter {
             append("</body></html>")
         }
 
-        val file = File(context.cacheDir, "NetAudit_Report_v2.html")
+        val file = File(context.cacheDir, "NetAudit_Report_v3.html")
         file.writeText(html)
         shareFile(context, file, "text/html")
     }
@@ -81,7 +81,7 @@ object ReportExporter {
         val titlePaint = Paint().apply { textSize = 16f; isFakeBoldText = true }
 
         var y = 40f
-        canvas.drawText("NetAudit Pro v2 - Diagnostický PDF Report", 30f, y, titlePaint); y += 25f
+        canvas.drawText("NetAudit Pro v3 - Diagnostický PDF Report", 30f, y, titlePaint); y += 25f
         canvas.drawText("Pripojená sieť: ${connected.ssid} (${connected.bssid})", 30f, y, paint); y += 18f
         canvas.drawText("IP: ${connected.localIp} | Brána: ${connected.gatewayIp} | Verejná IP: ${connected.publicIp} (${connected.ispName})", 30f, y, paint); y += 18f
         canvas.drawText("Download: ${connected.downloadMbps} Mbps | Upload: ${connected.uploadMbps} Mbps | Ping Internet: ${connected.internetPingMs} ms", 30f, y, paint); y += 18f
@@ -89,7 +89,7 @@ object ReportExporter {
 
         canvas.drawText("Nájdené Wi-Fi siete (${wifiList.size}):", 30f, y, titlePaint); y += 20f
         wifiList.take(15).forEach { w ->
-            canvas.drawText("${w.ssid} | ${w.band} CH${w.channel} | ${w.rssiDbm} dBm | ${w.securityType} | ${w.vendor}", 30f, y, paint)
+            canvas.drawText("${w.ssid} [${w.category.shortBadge}] | ${w.band} CH${w.channel} | ${w.rssiDbm} dBm | ${w.securityType}", 30f, y, paint)
             y += 15f
         }
         y += 15f
@@ -100,7 +100,7 @@ object ReportExporter {
         }
 
         doc.finishPage(page)
-        val file = File(context.cacheDir, "NetAudit_Report_v2.pdf")
+        val file = File(context.cacheDir, "NetAudit_Report_v3.pdf")
         FileOutputStream(file).use { doc.writeTo(it) }
         doc.close()
         shareFile(context, file, "application/pdf")

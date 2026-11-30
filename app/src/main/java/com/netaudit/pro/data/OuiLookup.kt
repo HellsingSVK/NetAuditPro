@@ -61,13 +61,17 @@ object OuiLookup {
         "48:46:FB" to "Huawei Technologies"
     )
 
+    fun isLocallyAdministeredMac(mac: String?): Boolean {
+        if (mac.isNullOrBlank() || mac.length < 2) return false
+        val secondChar = mac.uppercase()[1]
+        return secondChar in listOf('2', '6', 'A', 'E')
+    }
+
     fun getVendor(mac: String?): String {
-        if (mac.isNullOrBlank() || mac == "02:00:00:00:00:00") return "Lokálna / Randomizovaná MAC"
+        if (mac.isNullOrBlank() || mac == "02:00:00:00:00:00") return "Lokálna / Mobilný Hotspot MAC"
         val clean = mac.uppercase().replace("-", ":")
         if (clean.length < 8) return "Neznámy výrobca"
         val prefix = clean.substring(0, 8)
-        val secondChar = clean[1]
-        val isLocallyAdministered = secondChar in listOf('2', '6', 'A', 'E')
-        return ouiMap[prefix] ?: if (isLocallyAdministered) "Súkromná / Virtuálna MAC" else "Neznámy výrobca ($prefix)"
+        return ouiMap[prefix] ?: if (isLocallyAdministeredMac(clean)) "Mobilný Hotspot / Randomizovaná MAC" else "Neznámy výrobca ($prefix)"
     }
 }

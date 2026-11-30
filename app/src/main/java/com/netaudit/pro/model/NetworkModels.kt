@@ -1,5 +1,32 @@
 package com.netaudit.pro.model
 
+enum class NetworkCategory(
+    val title: String,
+    val shortBadge: String,
+    val explanation: String
+) {
+    SECURE_WIFI(
+        title = "Šifrovaná Wi-Fi",
+        shortBadge = "Šifrovaná Wi-Fi",
+        explanation = "Štandardný domáci alebo firemný Wi-Fi router chránený heslom (WPA2/WPA3). Komunikácia je šifrovaná a bezpečná."
+    ),
+    FREE_WIFI(
+        title = "Free Wi-Fi (Otvorená)",
+        shortBadge = "FREE Wi-Fi",
+        explanation = "Otvorená verejná sieť bez hesla (Open). Dáta prenášané cez túto sieť nie sú šifrované na úrovni Wi-Fi – ktokoľvek v okolí ich môže zachytiť. Odporúčame používať VPN."
+    ),
+    MOBILE_HOTSPOT(
+        title = "Mobilný Hotspot",
+        shortBadge = "HOTSPOT",
+        explanation = "Zdieľaný internet zo smartfónu (iPhone, Samsung, Xiaomi, Android) alebo prenosného LTE/5G modemu. Rozpoznané podľa názvu zariadenia alebo lokálne administratívnej MAC adresy."
+    ),
+    SECURITY_RISK(
+        title = "Hrozba / Evil Twin / WPS",
+        shortBadge = "RIZIKO",
+        explanation = "Sieť vykazuje bezpečnostnú anomáliu: podozrenie na falošný klon siete (Evil Twin), aktívne zraniteľné WPS tlačidlo alebo zastarané šifrovanie WEP."
+    )
+}
+
 data class WifiNetworkItem(
     val ssid: String,
     val bssid: String,
@@ -16,6 +43,9 @@ data class WifiNetworkItem(
     val hasWps: Boolean,
     val isEvilTwinSuspect: Boolean,
     val isMeshNode: Boolean,
+    val isFreeWifi: Boolean,
+    val isMobileHotspot: Boolean,
+    val category: NetworkCategory,
     val vendor: String,
     val bestLat: Double? = null,
     val bestLon: Double? = null
@@ -102,4 +132,11 @@ data class SslAuditResult(
     val isValidNow: Boolean,
     val isSuspectMitm: Boolean,
     val summary: String
+)
+
+data class AuditFinding(
+    val title: String,
+    val severity: String,
+    val description: String,
+    val recommendation: String
 )
