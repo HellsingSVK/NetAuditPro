@@ -38,7 +38,7 @@ class ConnectedNetworkAnalyzer(private val context: Context) {
 
     private var lastConnectedBssid: String? = null
     val roamingHistory = mutableListOf<RoamingEvent>()
-
+    val ssid = wifiInfo?.ssid?.removeSurrounding("\"") ?: "Wi-Fi"
     @SuppressLint("MissingPermission")
     suspend fun inspectConnection(): ConnectedNetworkInfo = withContext(Dispatchers.IO) {
         val network = connectivityManager.activeNetwork ?: return@withContext ConnectedNetworkInfo()
